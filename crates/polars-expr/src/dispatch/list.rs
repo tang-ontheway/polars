@@ -168,9 +168,9 @@ pub(super) fn slice(args: &mut [Column]) -> PolarsResult<Column> {
     let target_len = broadcast_len([offset_s, length_s])?;
     if list_ca.len() == 1 && target_len != 1 {
         let single_list = list_ca.get_as_series(0);
-        let length_ca = length_s.cast(&DataType::Int64)?;
+        let length_ca = length_s.strict_cast(&DataType::Int64)?;
         let length_ca = length_ca.i64().unwrap();
-        let offset_ca = offset_s.cast(&DataType::Int64)?;
+        let offset_ca = offset_s.strict_cast(&DataType::Int64)?;
         let offset_ca = offset_ca.i64().unwrap();
         let out = slice_broadcast_list(
             single_list,
@@ -230,7 +230,7 @@ fn slice_arg(c: &Column) -> PolarsResult<Int64Chunked> {
         Column::Scalar(sc) => sc.as_single_value_series(),
         Column::Series(_) | Column::Dictionary(_) => c.as_materialized_series().clone(),
     };
-    Ok(s.cast(&DataType::Int64)?.i64()?.clone())
+    Ok(s.strict_cast(&DataType::Int64)?.i64()?.clone())
 }
 
 pub(super) fn concat(s: &mut [Column]) -> PolarsResult<Column> {
@@ -255,7 +255,7 @@ pub(super) fn concat(s: &mut [Column]) -> PolarsResult<Column> {
 
 pub(super) fn get(s: &mut [Column], null_on_oob: bool) -> PolarsResult<Column> {
     let ca = s[0].list()?;
-    let index = s[1].cast(&DataType::Int64)?;
+    let index = s[1].strict_cast(&DataType::Int64)?;
     let index = index.i64().unwrap();
 
     polars_ops::prelude::lst_get(ca, index, null_on_oob)

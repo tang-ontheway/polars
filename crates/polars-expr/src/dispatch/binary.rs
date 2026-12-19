@@ -176,6 +176,6 @@ pub(super) fn bin_tail(s: &mut [Column]) -> PolarsResult<Column> {
 
 pub(super) fn bin_get(s: &mut [Column], null_on_oob: bool) -> PolarsResult<Column> {
     let ca = s[0].binary()?;
-    let index = s[1].cast(&DataType::Int64)?;
+    let index = s[1].strict_cast(&DataType::Int64)?;
     polars_ops::prelude::bin_get(ca, index.i64()?, null_on_oob)
 }

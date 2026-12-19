@@ -129,7 +129,7 @@ pub(super) fn arg_max(s: &Column) -> PolarsResult<Column> {
 
 pub(super) fn get(s: &[Column], null_on_oob: bool) -> PolarsResult<Column> {
     let ca = s[0].array()?;
-    let index = s[1].cast(&DataType::Int64)?;
+    let index = s[1].strict_cast(&DataType::Int64)?;
     let index = index.i64().unwrap();
     ca.array_get(index, null_on_oob).map(Column::from)
 }
