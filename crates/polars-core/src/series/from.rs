@@ -301,7 +301,7 @@ impl Series {
                 let s = Int64Chunked::from_chunks(name, chunks)
                     .into_datetime(tu.into(), tz)
                     .into_series();
-                Ok(scale_arrow_values(s, dtype))
+                scale_arrow_values(s, dtype)
             },
             #[cfg(feature = "dtype-duration")]
             ArrowDataType::Duration(tu) => {
@@ -310,7 +310,7 @@ impl Series {
                 let s = Int64Chunked::from_chunks(name, chunks)
                     .into_duration(tu.into())
                     .into_series();
-                Ok(scale_arrow_values(s, dtype))
+                scale_arrow_values(s, dtype)
             },
             #[cfg(feature = "dtype-time")]
             ArrowDataType::Time64(_) | ArrowDataType::Time32(_) => {
@@ -324,7 +324,7 @@ impl Series {
                 let s = Int64Chunked::from_chunks(name, chunks)
                     .into_time()
                     .into_series();
-                Ok(scale_arrow_values(s, dtype))
+                scale_arrow_values(s, dtype)
             },
             ArrowDataType::Decimal32(precision, scale) => {
                 feature_gated!("dtype-decimal", {
@@ -679,11 +679,25 @@ impl Series {
     feature = "dtype-duration",
     feature = "dtype-time"
 ))]
-fn scale_arrow_values(s: Series, dtype: &ArrowDataType) -> Series {
-    match DataType::arrow_value_scale(dtype) {
-        1 => s,
-        factor => &s * factor,
+fn scale_arrow_values(s: Series, dtype: &ArrowDataType) -> PolarsResult<Series> {
+    let factor = DataType::arrow_value_scale(dtype);
+    if factor == 1 {
+        return Ok(s);
     }
+    let lo = i64::MIN / factor;
+    let hi = i64::MAX / factor;
+    let phys = s.to_physical_repr();
+    let ca = phys.i64().unwrap();
+    if let (Some(min), Some(max)) = (ca.min(), ca.max()) {
+        if min < lo || max > hi {
+            polars_bail!(
+                ComputeError: "value overflows i64 when converting Arrow {:?} to Polars {:?} (scale factor {factor})",
+                dtype,
+                s.dtype()
+            );
+        }
+    }
+    Ok(&s * factor)
 }
 
 fn convert<F: Fn(&dyn Array) -> ArrayRef>(arr: &[ArrayRef], f: F) -> Vec<ArrayRef> {
@@ -1258,5 +1272,30 @@ mod tests {
         let s = Series::from_arrow(PlSmallStr::EMPTY, array.boxed()).unwrap();
         assert_eq!(s.dtype(), &DataType::Time);
         assert_eq!(s.to_physical_repr().i64().unwrap().get(0), Some(7_000_000));
+    }
+
+    #[test]
+    fn imported_temporal_values_reject_scale_overflow() {
+        let dtype = ArrowDataType::Duration(ArrowTimeUnit::Second);
+        for bad in [i64::MIN, i64::MAX, i64::MIN / 1000 - 1, i64::MAX / 1000 + 1] {
+            let array = PrimitiveArray::from_vec(vec![bad]).to(dtype.clone());
+            assert!(
+                Series::from_arrow(PlSmallStr::EMPTY, array.boxed()).is_err(),
+                "expected overflow error for {bad}s"
+            );
+        }
+
+        let boundary = PrimitiveArray::from_trusted_len_iter([
+            Some(i64::MIN / 1000),
+            None,
+            Some(i64::MAX / 1000),
+        ])
+        .to(dtype);
+        let s = Series::from_arrow(PlSmallStr::EMPTY, boundary.boxed()).unwrap();
+        let phys = s.to_physical_repr();
+        let ca = phys.i64().unwrap();
+        assert_eq!(ca.get(0), Some((i64::MIN / 1000) * 1000));
+        assert_eq!(ca.get(1), None);
+        assert_eq!(ca.get(2), Some((i64::MAX / 1000) * 1000));
     }
 }
